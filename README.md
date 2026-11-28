@@ -84,6 +84,20 @@ manifest，防止「被静默跳过」。
 - 向子代理会话（`origin: subagent`）投递会被拒绝——那是 `send_message` 的领域。
 - Client 半只做回执卡片；旧插件的 `/` 菜单会话选择器不在本版本范围。
 
+## 发布
+
+首次走命令行，之后走 GitHub 标签（详见 AGENTS.md「发布」）：
+
+```sh
+npm run publish:first              # 预检 + npm publish（首次）
+npm run publish:first -- --dry-run # 演练，不真发
+git tag v1.0.1 && git push origin v1.0.1   # 后续：CI 自动发 npm + GitHub Release
+```
+
+CI 的 npm 发布走 OIDC Trusted Publishing，需先在 npmjs.com 给包配置
+（repo `MoonlitDropOfBlood/dsh-session-launcher` + workflow `.github/workflows/release.yml`）。
+工作流对「版本已存在」自动跳过 npm，首次 CLI 发布后补推标签只补 GitHub Release。
+
 ## License
 
 MIT

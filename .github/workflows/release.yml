@@ -1,0 +1,141 @@
+name: Release
+
+# 打 v* 标签（如 v1.0.1）时校验、打包并发布 GitHub Release + npm。
+# 首次发布走命令行（node scripts/publish-first.mjs），之后每次打标签推送即可。
+# publish-npm 带「版本已存在则跳过」守卫：首次 CLI 发布后再推 v1.0.0 标签，
+# CI 只补 GitHub Release，不会重复发 npm。
+# 发布凭证：GitHub Release 优先用仓库 secret GH_TOKEN（PAT，contents:write），
+# 缺省回退内置 GITHUB_TOKEN；npm 走 OIDC Trusted Publishing（无静态 token）。
+# 注意：仓库没有 lockfile，setup-node 不能开 cache: npm（会因找不到锁文件而失败）。
+# 也支持手动触发（workflow_dispatch）构建产物但不发布正式 Release（仅 artifact）。
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Package plugin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # 不安装依赖：本包零运行时依赖，node --check / 冒烟脚本 / npm pack
+      # 都不需要 node_modules；npm 默认自动安装 root peer 反而可能 ERESOLVE。
+      - name: Syntax check
+        run: |
+          node --check index.js
+          node --check client.js
+
+      # 纯 Node 契约冒烟（不需要 DSH 安装）；verify-compat 需要真实安装，仅本地跑。
+      - name: Contract smoke
+        run: |
+          node scripts/verify-host.mjs
+          node scripts/verify-client.mjs
+
+      - name: Package tarball
+        run: npm pack
+        env:
+          npm_config_package_lock: "false"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-tarball
+          path: ./*.tgz
+
+  publish-npm:
+    # npm OIDC Trusted Publishing (no static token / no OTP). Requires npm
+    # CLI >= 11.5.1 and Node >= 22.14 (Node 24 bundles npm 11). Configure the
+    # trusted publisher on npmjs.com for this package first (repo
+    # MoonlitDropOfBlood/dsh-session-launcher + .github/workflows/release.yml),
+    # then every v* tag push publishes to npm automatically.
+    name: Publish to npm (Trusted Publishing)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      # 版本已存在则跳过：首次发布走 CLI，补推标签时不重复发 npm。
+      - name: Check whether version already published
+        id: published
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if npm view "@duke-dsh-plugins/dsh-session-launcher@${VERSION}" version >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "@duke-dsh-plugins/dsh-session-launcher@${VERSION} already on npm; skipping publish."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # 同样不安装依赖：npm publish 只打 files 声明的文件，无 prepack/prepare。
+      - name: Publish
+        if: steps.published.outputs.skip != 'true'
+        run: npm publish
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: List artifacts
+        run: ls -la artifacts/
+
+      # npm pack 产物名用 package.json 版本号（不带 v 前缀），scoped 包带 scope 前缀。
+      - name: Resolve asset name
+        id: asset
+        run: echo "tgz=duke-dsh-plugins-dsh-session-launcher-${GITHUB_REF_NAME#v}.tgz" >> "$GITHUB_OUTPUT"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## ${{ github.ref_name }}
+
+            dsh-session-launcher — 从当前对话启动真正独立的 DSH 会话，并在会话间传消息。
+
+            ### 功能
+            - `session_launch`：新建平级顶层会话（创建后校验无 subagent 起源、无父会话），注册工作区并原样投递首条任务；可选目录/标题/模型路由/思考强度/Agent 预设/回报请求。
+            - `session_message`：会话间单向投递（queue/steer，requestId 去重重试）。
+            - `session_directory` / `session_transcript` / `session_model_catalog` / `session_preset_catalog`：发现与读取。
+            - 创建与投递全程运行在宿主 `withoutInitiator` 边界内（官方 schedule 同款），新会话不继承发起方因果链。
+            - 会话内投递卡片：agent 投递的消息渲染为整宽可折叠卡片（徽标 + 发件人 + 预览），一眼区分普通消息。
+            - 回合回执卡片：点击一键打开目标会话；失败态（unknown/setup_failed）有独立标题与原因。
+
+            ### 📦 安装（标准 DSH bundle）
+            ```bash
+            # 注意 scoped 包 npm pack 产物名带 scope 前缀、版本号不带 v
+            dsh plugin --profile web add ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}/${{ steps.asset.outputs.tgz }}
+            # 或从 npm 安装：
+            dsh plugin --profile web add @duke-dsh-plugins/dsh-session-launcher
+            # 重启 DSH 后生效；建议同时禁用 @laoyuehanni/dsh-session-tools
+            ```
+          files: artifacts/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GH_TOKEN || secrets.GITHUB_TOKEN }}

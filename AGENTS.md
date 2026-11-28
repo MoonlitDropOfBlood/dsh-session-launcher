@@ -119,6 +119,8 @@ dsh-session-launcher/
 ├── scripts/verify-host.mjs    # 桩 ctx 驱动真实 index.js：注册/边界/断言/信封策略
 ├── scripts/verify-client.mjs  # 桩浏览器环境驱动真实 client.js：选择器/信封/槽位/卡片
 ├── scripts/verify-compat.mjs  # 真实安装兼容门预检（DSH_INSTALL_DIR）
+├── scripts/publish-first.mjs  # 首次命令行发布（预检 + npm publish，--dry-run/--tag）
+├── .github/workflows/release.yml  # v* 标签 → 校验打包 → npm(OIDC,已存在跳过) + GitHub Release
 ├── README.md / LICENSE / AGENTS.md
 ```
 
@@ -134,3 +136,25 @@ npm run verify    # verify-host + verify-client + verify-compat
 2. `session_trace` 确认 root、无 parent；`session_directory` 行无 delegated。
 3. 新会话里工具调用正常；回执卡片点击可打开新会话。
 4. 归档清理测试会话。
+
+## 发布
+
+**首次走命令行，之后走 GitHub 标签**（与 dsh-token-stats / dsh-archive-manager 同款工作流）：
+
+```bash
+npm run publish:first            # 预检（verify 三连 + npm 登录 + 版本未发布 + git 干净）→ npm publish
+npm run publish:first -- --dry-run   # 只预检 + 打包演练，不真发
+npm run publish:first -- --tag       # 发布成功后顺手建 v<version> 标签并推送
+```
+
+- 首次 CLI 发布后，去 npmjs.com 给包配 **Trusted Publishing**（repo
+  MoonlitDropOfBlood/dsh-session-launcher + workflow `.github/workflows/release.yml`），
+  之后打 `v*` 标签推送即自动 OIDC 发 npm，无需静态 token。
+- `.github/workflows/release.yml`：build（语法 + verify-host/client 纯 Node 冒烟 +
+  npm pack）→ publish-npm（**版本已存在则跳过**——首次 CLI 发完再补推标签不会重复发）
+  → release（GitHub Release，附件名 `duke-dsh-plugins-dsh-session-launcher-<ver>.tgz`，
+  版本号不带 v）。
+- **仓库没有 lockfile，setup-node 不能开 cache: npm**；CI 不安装依赖（零运行时依赖，
+  npm 自动装 root peer 反而可能 ERESOLVE）。verify-compat 需要真实 DSH 安装，仅本地跑。
+- GitHub Release 凭证优先 secret `GH_TOKEN`（contents:write），缺省回退内置 GITHUB_TOKEN。
+- 后续发版：改 package.json 版本号 → commit + push → `git tag v<ver> && git push origin v<ver>`。

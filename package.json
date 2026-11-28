@@ -65,6 +65,7 @@
   },
   "scripts": {
     "check": "node --check index.js && node --check client.js",
-    "verify": "node scripts/verify-host.mjs && node scripts/verify-client.mjs && node scripts/verify-compat.mjs"
+    "verify": "node scripts/verify-host.mjs && node scripts/verify-client.mjs && node scripts/verify-compat.mjs",
+    "publish:first": "node scripts/publish-first.mjs"
   }
 }
