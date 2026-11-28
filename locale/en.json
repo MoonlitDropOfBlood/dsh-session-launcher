@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session launcher",
+    "description": "Launch genuinely independent sessions from a conversation and pass messages between them. session_launch creates a peer top-level session — verified never a subagent — and hands it its first task; session_message delivers one-way handoffs; directory, transcript, model and preset tools support discovery. Accepted handoffs show a receipt card that opens the target session in one click. The new session runs your current default permission preset: when it asks for approval, answer inside that session."
+  }
+}

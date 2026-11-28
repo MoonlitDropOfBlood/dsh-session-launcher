@@ -1,0 +1,284 @@
+/**
+ * dsh-session-launcher — browser half.
+ *
+ * One contribution: a clickable receipt card under any turn that launched an
+ * independent Session or delivered a Session message. Clicking it opens the
+ * target Session through the workspace navigation service, so the user can
+ * watch the new conversation (and answer its approvals) in one click.
+ *
+ * Receipts read the tool's durable presentationMeta first (status-aware) and
+ * fall back to parsing the JSON result content for older logs. Copy follows
+ * the host locale service when composed; a built-in en/zh dictionary is the
+ * fallback. The only stylesheet carries data-plugin for the 0.2.0 claim sweep.
+ */
+window.__ModuleLoader__.load({
+  id: 'dsh-session-launcher',
+  factory: (require) => {
+    var module = { exports: {} }
+    var exports = module.exports
+    const React = require('react')
+    const h = React.createElement
+
+    const NS = 'session-launcher'
+    const CLIENT_BUNDLE_ID = 'dsh-session-launcher'
+
+    /** UI copy for the host locale service and the offline fallback. */
+    const STRINGS = {
+      en: {
+        'card.created': 'Independent session created',
+        'card.delivered': 'Session message delivered',
+        'card.newSession': 'New session',
+        'card.session': 'Session',
+        'card.open': 'Open {name}',
+        'card.accepted': 'accepted',
+        'card.approvalHint': 'approvals need an answer there',
+      },
+      zh: {
+        'card.created': '已创建独立会话',
+        'card.delivered': '会话消息已投递',
+        'card.newSession': '新会话',
+        'card.session': '会话',
+        'card.open': '打开 {name}',
+        'card.accepted': '已受理',
+        'card.approvalHint': '审批需在该会话应答',
+      },
+    }
+    const lang = (typeof navigator !== 'undefined' && navigator.language || '').toLowerCase()
+    const FALLBACK_DICT = lang.startsWith('zh') ? STRINGS.zh : STRINGS.en
+    function fallbackT(key, vars) {
+      let text = FALLBACK_DICT[key] ?? STRINGS.en[key] ?? key
+      if (vars) {
+        for (const name of Object.keys(vars)) text = text.split(`{${name}}`).join(String(vars[name]))
+      }
+      return text
+    }
+
+    /** Hover/focus state for the clickable card; tokens only. */
+    const CARD_CSS = `
+      .dsl-receipt:hover { background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, transparent)); }
+      .dsl-receipt:focus-visible { outline: 2px solid var(--dsw-alias-border-l2, currentColor); outline-offset: 1px; }
+    `
+    function mountCardStyle() {
+      const stylesheet = document.createElement('style')
+      stylesheet.setAttribute('data-plugin', CLIENT_BUNDLE_ID)
+      stylesheet.textContent = CARD_CSS
+      document.head.append(stylesheet)
+      return () => stylesheet.remove()
+    }
+
+    const cardStyle = {
+      width: '100%',
+      minHeight: 56,
+      boxSizing: 'border-box',
+      display: 'flex',
+      alignItems: 'center',
+      gap: 12,
+      padding: '9px 12px',
+      textAlign: 'start',
+      font: 'inherit',
+      color: 'var(--dsw-alias-label-primary, inherit)',
+      background: 'var(--dsw-alias-bg-layer-1, transparent)',
+      border: '0.5px solid var(--dsw-alias-border-l1, currentColor)',
+      borderRadius: 'var(--dsw-radius-lg, 12px)',
+      cursor: 'pointer',
+    }
+    const cardActionStyle = { flex: 'none', marginInlineStart: 'auto', paddingInline: 4 }
+    const singleLine = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+    const titleStyle = {
+      display: 'flex',
+      alignItems: 'center',
+      gap: 5,
+      minWidth: 0,
+      fontSize: 14,
+      fontWeight: 600,
+      whiteSpace: 'nowrap',
+    }
+    const nameStyle = {
+      minWidth: 0,
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      whiteSpace: 'nowrap',
+      boxSizing: 'border-box',
+      maxWidth: '100%',
+      flex: '0 1 auto',
+      padding: '1px 6px',
+      border: '1px solid var(--dsw-alias-border-l2, var(--dsw-alias-border-l1, currentColor))',
+      borderRadius: 6,
+      color: 'var(--dsw-alias-label-primary, inherit)',
+      fontSize: 13,
+      fontWeight: 500,
+    }
+
+    /**
+     * Recognize this plugin's handoff request ids in a durable message source.
+     * @param rpcId - candidate request id.
+     * @returns whether the id was minted by session_launch/session_message.
+     */
+    function isLauncherRequest(rpcId) {
+      return typeof rpcId === 'string' && /^session-(?:launch|message):.+:[^:]+$/u.test(rpcId)
+    }
+
+    /**
+     * Project one accepted receipt from a tool-result block. The durable
+     * presentationMeta is authoritative; JSON content parsing is the fallback
+     * for results recorded before the projector existed.
+     * @param block - conversation tool-result block.
+     * @returns the receipt, or null for anything not an accepted handoff.
+     */
+    function receiptFromBlock(block) {
+      if (block === null || typeof block !== 'object' || block.kind !== 'tool-result' || block.isError) return null
+      if (block.name !== 'session_launch' && block.name !== 'session_message') return null
+      const created = block.name === 'session_launch'
+      const meta = block.meta
+      if (meta !== null && typeof meta === 'object'
+        && typeof meta.sessionId === 'string' && meta.sessionId.trim() !== ''
+        && meta.status === 'accepted' && meta.delivered === true) {
+        return {
+          callId: block.callId,
+          seq: block.seq,
+          sessionId: meta.sessionId,
+          ...(typeof meta.title === 'string' && meta.title.trim() !== '' ? { title: meta.title } : {}),
+          ...(meta.approvalPolicy === 'ask' ? { approvalHint: true } : {}),
+          created,
+        }
+      }
+      for (const part of block.content ?? []) {
+        if (part.type !== 'text') continue
+        let value
+        try {
+          value = JSON.parse(part.text)
+        } catch {
+          continue
+        }
+        if (value === null || typeof value !== 'object'
+          || typeof value.sessionId !== 'string' || value.sessionId.trim() === '') continue
+        if (value.status !== 'accepted' || value.delivered !== true) continue
+        return {
+          callId: block.callId,
+          seq: block.seq,
+          sessionId: value.sessionId,
+          ...(typeof value.title === 'string' && value.title.trim() !== '' ? { title: value.title } : {}),
+          ...(value.approvalPolicy === 'ask' ? { approvalHint: true } : {}),
+          created,
+        }
+      }
+      return null
+    }
+
+    /**
+     * Collect accepted launch/message receipts from one tool-call block tree.
+     * @param block - conversation tool-call root or nested sub-call block.
+     * @param receipts - accumulator in call order.
+     */
+    function collectReceipts(block, receipts) {
+      const receipt = receiptFromBlock(block)
+      if (receipt !== null) receipts.push(receipt)
+      for (const child of block?.subCalls ?? []) collectReceipts(child, receipts)
+    }
+
+    /**
+     * Receipts belonging to one rendered turn, in call order.
+     * @param snapshot - chat binding snapshot.
+     * @param turn - turn key supplied by the turnTail slot.
+     * @returns accepted receipts for the turn.
+     */
+    function receiptsForTurn(snapshot, turn) {
+      const receipts = []
+      if (snapshot === undefined) return receipts
+      for (const key of snapshot.locations.getTurn(turn)) {
+        const node = snapshot.nodes.get(key)
+        if (node?.kind === 'tool-call') collectReceipts(node.data.root, receipts)
+      }
+      return receipts.sort((left, right) => left.seq - right.seq)
+    }
+
+    /** One receipt row: lead label, session name chip, status, open affordance. */
+    function CardContent({ lead, name, detail }) {
+      return h('span', { style: { display: 'grid', gap: 2, minWidth: 0, flex: '1 1 auto' } },
+        h('span', { style: titleStyle },
+          h('span', { style: singleLine }, lead),
+          h('span', { style: nameStyle, title: name }, name)),
+        detail !== '' && h('span', {
+          style: { ...singleLine, fontSize: 12, color: 'var(--dsw-alias-label-secondary, inherit)' },
+        }, detail))
+    }
+
+    /**
+     * turnTail contribution: one clickable card per accepted handoff. `t`
+     * arrives from the host locale binding when the registration's locale
+     * namespace is composed; the built-in dictionary answers otherwise.
+     */
+    function ReceiptCards({ turn, chat, openSession, t }) {
+      const translate = typeof t === 'function' ? t : fallbackT
+      const snapshot = React.useSyncExternalStore(chat.subscribe, chat.getSnapshot)
+      const receipts = receiptsForTurn(snapshot, turn.turn)
+      if (receipts.length === 0) return null
+      return h('div', { style: { display: 'grid', gap: 6 } },
+        receipts.map(receipt => {
+          const name = receipt.title ?? translate(receipt.created ? 'card.newSession' : 'card.session')
+          const openLabel = translate('card.open', { name })
+          const status = translate('card.accepted')
+            + (receipt.approvalHint ? ` · ${translate('card.approvalHint')}` : '')
+          return h('button', {
+            key: receipt.callId,
+            type: 'button',
+            className: 'dsl-receipt',
+            style: cardStyle,
+            'aria-label': `${openLabel} · ${status}`,
+            title: openLabel,
+            onClick: () => openSession(receipt.sessionId),
+          },
+            h(CardContent, {
+              lead: translate(receipt.created ? 'card.created' : 'card.delivered'),
+              name,
+              detail: status,
+            }),
+            h('span', { 'aria-hidden': 'true', style: cardActionStyle }, '↗'))
+        }))
+    }
+
+    /**
+     * Browser-half entry. The card contribution activates only where the
+     * conversation binding and workspace navigation services are composed;
+     * a missing service leaves the Host tools fully usable without UI.
+     * @param ctx - client root context.
+     */
+    function apply(ctx) {
+      try {
+        ctx.effect(() => mountCardStyle())
+        // Host locale first: the user's preference among all composed
+        // languages, not the browser's navigator.language.
+        try {
+          const locale = ctx.get('locale')
+          if (locale !== undefined && typeof locale.register === 'function') {
+            ctx.effect(() => locale.register(NS, STRINGS))
+          }
+        } catch {
+          // The fallback dictionary keeps the cards readable without it.
+        }
+        ctx.inject(['slots', 'uiConversation', 'uiWorkspace'], (scope) => {
+          const navigation = scope.get('uiWorkspace')
+          if (navigation === undefined || typeof navigation.openSession !== 'function') return
+          scope.slots.inject('conversation.chat.turnTail', () => scope.slots.register({
+            name: 'conversation.chat.turnTail',
+            id: 'session-launcher-receipts',
+            locale: NS,
+            inject: (sessionId) => ({
+              chat: scope.uiConversation.binding(sessionId).target('chat'),
+              openSession: (id) => navigation.openSession(id),
+            }),
+          }, ReceiptCards))
+        })
+      } catch (error) {
+        // A missing UI surface must never take the browser half down.
+        console.warn('dsh-session-launcher: receipt cards not registered:', error)
+      }
+    }
+
+    exports.apply = apply
+    exports.inject = ['slots']
+    // Exported for offline smoke tests; the loader ignores extra members.
+    exports.__test = { isLauncherRequest, receiptFromBlock, collectReceipts, receiptsForTurn, fallbackT }
+    return module.exports
+  },
+})
