@@ -138,4 +138,44 @@ function ok(label) { passed += 1; console.log(`  ok ${label}`) }
   ok('receipts read meta and refuse non-accepted states')
 }
 
+// 7. Delivered-text collection + DOM marking (the steering-row fix).
+{
+  const rpcId = 'session-launch:call_c:session-z'
+  const chat = {
+    getSnapshot: () => ({
+      nodes: new Map([
+        ['n1', { kind: 'steering', data: { source: { kind: 'user', rpcId }, content: [{ type: 'text', text: '原样任务正文' }] } }],
+        ['n2', { kind: 'user', data: { source: { kind: 'user', rpcId: 'ordinary' }, content: [{ type: 'text', text: '普通消息' }] } }],
+      ]),
+    }),
+  }
+  const texts = T.deliveredTexts(chat)
+  assert.ok(texts.has(T.normText('原样任务正文')))
+  assert.ok(!texts.has(T.normText('普通消息')))
+  assert.equal(T.normText('  a\n\n b  '), 'a b')
+
+  // Stub a rendered steering bubble carrying the delivered text.
+  const deliveredBubble = {
+    textContent: '原样任务正文',
+    attrs: {},
+    getAttribute(k) { return this.attrs[k] ?? null },
+    setAttribute(k, v) { this.attrs[k] = v },
+    removeAttribute(k) { delete this.attrs[k] },
+  }
+  const ordinaryBubble = {
+    textContent: '普通消息',
+    attrs: {},
+    getAttribute(k) { return this.attrs[k] ?? null },
+    setAttribute(k, v) { this.attrs[k] = v },
+    removeAttribute(k) { delete this.attrs[k] },
+  }
+  globalThis.document.querySelectorAll = (sel) =>
+    sel === '[data-message-bubble]' ? [deliveredBubble, ordinaryBubble] : []
+  T.markDelivered(texts)
+  assert.equal(deliveredBubble.attrs['data-dsl-delivered'], '')
+  assert.ok(deliveredBubble.attrs['data-dsl-badge'])
+  assert.equal(ordinaryBubble.attrs['data-dsl-delivered'], undefined)
+  ok('delivered texts collected; steering bubble marked, ordinary untouched')
+}
+
 console.log(`verify-client: ${passed} groups passed`)

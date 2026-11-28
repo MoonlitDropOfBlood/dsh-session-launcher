@@ -88,6 +88,34 @@ window.__ModuleLoader__.load({
       [data-slot]:has(> [data-dsl-incoming]) ~ * > [data-message-bubble] {
         background: transparent; border: 0; padding: 8px 16px;
       }
+      /* Delivered-message rows (steering rows have no user.before seat, so a
+         session-scoped observer marks the rendered bubble directly). */
+      [data-message-bubble][data-dsl-delivered] {
+        position: relative;
+        width: 100%;
+        max-width: none;
+        box-sizing: border-box;
+        background: var(--dsw-alias-bg-layer-1, transparent);
+        border: 0.5px solid var(--dsw-alias-border-l1, currentColor);
+        border-inline-start: 3px solid #6B8AFD;
+        border-radius: var(--dsw-radius-lg, 12px);
+        padding: 10px 12px;
+      }
+      [data-message-bubble][data-dsl-delivered]::before {
+        content: attr(data-dsl-badge);
+        display: block;
+        margin-bottom: 4px;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        color: var(--dsw-alias-label-secondary, inherit);
+      }
+      div:has(> [data-message-bubble][data-dsl-delivered]) {
+        width: 100%; max-width: none; align-items: stretch;
+      }
+      div:has(> div > [data-message-bubble][data-dsl-delivered]) {
+        width: 100%; max-width: none; align-items: stretch; justify-content: stretch;
+      }
     `
     function mountCardStyle() {
       const stylesheet = document.createElement('style')
@@ -378,6 +406,84 @@ window.__ModuleLoader__.load({
         }))
     }
 
+    /** Normalize text for bubble↔snapshot matching (rendering reflows whitespace). */
+    function normText(value) {
+      return String(value ?? '').replace(/\s+/gu, ' ').trim()
+    }
+
+    /**
+     * Collect the exact texts this plugin delivered into one Session, from the
+     * chat snapshot's durable sources. Covers both launch (verbatim) and
+     * message (enveloped) deliveries, regardless of the row kind the renderer
+     * assigns them.
+     * @param chat - chat binding target.
+     * @returns Set of normalized delivered texts.
+     */
+    function deliveredTexts(chat) {
+      const texts = new Set()
+      const nodes = chat?.getSnapshot()?.nodes
+      if (nodes === undefined) return texts
+      for (const node of nodes.values()) {
+        if (node.kind !== 'user' && node.kind !== 'steering') continue
+        const source = node.data?.source
+        if (source === null || typeof source !== 'object' || !isLauncherRequest(source.rpcId)) continue
+        const text = (node.data.content ?? []).flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+        if (text !== '') texts.add(normText(text))
+      }
+      return texts
+    }
+
+    /**
+     * Mark rendered bubbles whose text this plugin delivered. Steering rows
+     * own no message-source seat, so decoration happens on the rendered DOM
+     * (the same seam the archive-manager plugin uses for ghost rows).
+     * @param texts - normalized delivered texts for the visible Session.
+     */
+    function markDelivered(texts) {
+      if (typeof document === 'undefined') return
+      const bubbles = document.querySelectorAll('[data-message-bubble]')
+      for (const bubble of bubbles) {
+        const text = normText(bubble.textContent)
+        const delivered = texts.has(text) || text.startsWith('[Message from session "')
+        if (delivered) {
+          if (bubble.getAttribute('data-dsl-delivered') === null) {
+            bubble.setAttribute('data-dsl-delivered', '')
+            bubble.setAttribute('data-dsl-badge', fallbackT('incoming.badge'))
+          }
+        } else if (bubble.getAttribute('data-dsl-delivered') !== null) {
+          bubble.removeAttribute('data-dsl-delivered')
+          bubble.removeAttribute('data-dsl-badge')
+        }
+      }
+    }
+
+    /**
+     * Session-scoped observer: keeps delivered-message marks in sync with the
+     * visible conversation. Renders nothing; anchored in the composer tool row
+     * so it activates for whichever Session is open and re-runs on switch.
+     */
+    function DeliveredMarker({ chat, sessionId }) {
+      React.useEffect(() => {
+        if (chat === undefined || typeof document === 'undefined') return undefined
+        let texts = deliveredTexts(chat)
+        let frame = 0
+        const schedule = () => {
+          if (frame !== 0) return
+          frame = requestAnimationFrame(() => { frame = 0; markDelivered(texts) })
+        }
+        const unsubscribe = chat.subscribe(() => { texts = deliveredTexts(chat); schedule() })
+        const observer = new MutationObserver(schedule)
+        observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+        schedule()
+        return () => {
+          unsubscribe?.()
+          observer.disconnect()
+          if (frame !== 0) cancelAnimationFrame(frame)
+        }
+      }, [chat, sessionId])
+      return null
+    }
+
     /**
      * Browser-half entry. Contributions activate only where their services
      * are composed; a missing service leaves the Host tools fully usable.
@@ -405,6 +511,16 @@ window.__ModuleLoader__.load({
             select: selectIncoming,
             inject: (sessionId) => ({ chat: scope.uiConversation.binding(sessionId).target('chat') }),
           }, IncomingCard))
+          // Steering rows (claimed deliveries) own no user.before seat; mark
+          // their rendered bubbles directly via a session-scoped observer.
+          scope.slots.inject('conversation.input.right', () => scope.slots.register({
+            name: 'conversation.input.right',
+            id: 'session-launcher-delivered-marker',
+            inject: (sessionId) => ({
+              chat: scope.uiConversation.binding(sessionId).target('chat'),
+              sessionId,
+            }),
+          }, DeliveredMarker))
         })
         // Receipt cards under the turn that handed work off.
         ctx.inject(['slots', 'uiConversation', 'uiWorkspace'], (scope) => {
@@ -431,6 +547,7 @@ window.__ModuleLoader__.load({
     // Exported for offline smoke tests; the loader ignores extra members.
     exports.__test = {
       isLauncherRequest, selectIncoming, parseEnvelope, previewOf,
+      normText, deliveredTexts, markDelivered,
       receiptFromBlock, collectReceipts, receiptsForTurn, fallbackT,
     }
     return module.exports

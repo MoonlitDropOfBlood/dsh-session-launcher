@@ -70,6 +70,17 @@ Remote 服务**，Host 半是函数插件（`export function apply(ctx)` + `expo
    session-send:/session-create: 前缀一律不接管。parseEnvelope 剥掉
    [Reply path: …] 管道文本再显示；launch 首条无发件人头，卡片显示
    「独立会话 · 首条任务」标签。不要给选择器加宽匹配。
+11. **steering 行没有 user.before 槽位（卡片不显示的真因，勿回退）**：
+   投递的消息被回合 inbox claim 后，chat 投影把它判为 `kind:'steering'`
+   （dsh-client-ui-chat conversation-nodes/message.ts：currentClaimed.has(id)），
+   而 steering/pending 行的 renderSlotChain 硬编码 () => null
+   （MessageItem.tsx NO_MESSAGE_SOURCE），**根本不渲染 user.before**。
+   所以单靠 user.before 选择器对已处理投递永远不生效。补救＝DOM 标记：
+   DeliveredMarker 挂在 conversation.input.right（session  scope、自带 sessionId、
+   每个打开的会话都渲染），用 MutationObserver 把「文本命中本插件投递」的
+   [data-message-bubble] 打上 data-dsl-delivered，CSS 渲染卡片样式+徽标。
+   投递文本取自 chat 快照里 rpcId 命中的节点（launch 原样/message 信封都覆盖），
+   另对 [Message from session " 前缀兜底。conversation.view 会变成视图 tab，不能挂。
 
 ## 坑位
 
