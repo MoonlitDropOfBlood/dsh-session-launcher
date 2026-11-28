@@ -1,0 +1,70 @@
+{
+  "name": "@duke-dsh-plugins/dsh-session-launcher",
+  "version": "1.0.0",
+  "description": "Launch genuinely independent DSH sessions and pass messages between them: session_launch creates a peer top-level conversation (never a subagent) with its first task, session_message delivers one-way handoffs, plus directory/transcript/model/preset discovery tools and clickable receipt cards.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MoonlitDropOfBlood/dsh-session-launcher.git"
+  },
+  "homepage": "https://github.com/MoonlitDropOfBlood/dsh-session-launcher",
+  "bugs": {
+    "url": "https://github.com/MoonlitDropOfBlood/dsh-session-launcher/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "plugin",
+    "session",
+    "independent-session",
+    "handoff",
+    "cross-session"
+  ],
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale",
+    "scripts",
+    "README.md",
+    "LICENSE",
+    "AGENTS.md"
+  ],
+  "license": "MIT",
+  "engines": {
+    "dsh": ">=0.2.2-rc.5 <0.3.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh": ">=0.2.2-rc.5 <0.3.0"
+  },
+  "scripts": {
+    "check": "node --check index.js && node --check client.js",
+    "verify": "node scripts/verify-host.mjs && node scripts/verify-compat.mjs"
+  }
+}
