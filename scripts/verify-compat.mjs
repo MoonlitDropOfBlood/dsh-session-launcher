@@ -47,6 +47,14 @@ for (const runtime of ['0.2.2-rc.5', '0.2.2', '0.2.3']) {
 }
 console.log('  ok claimed runtimes 0.2.2-rc.5 / 0.2.2 / 0.2.3 satisfy engines.dsh')
 
+// 2b. Boundaries: the floor is exactly the current runtime (one rc below
+//     rejects), and the ceiling excludes 0.3.0 prereleases (<0.3.0-0, not
+//     <0.3.0 — with includePrerelease, 0.3.0-rc.1 sorts below 0.3.0).
+for (const runtime of ['0.2.2-rc.4', '0.2.1', '0.3.0-rc.1', '0.3.0']) {
+  assert.ok(boot.evaluatePluginCompatibility(manifest, {}, runtime), `runtime ${runtime} must reject`)
+}
+console.log('  ok boundaries: 0.2.2-rc.4 / 0.2.1 / 0.3.0-rc.1 / 0.3.0 rejected')
+
 // 3. Negative control: an impossible range must be reported, proving the gate
 //    is actually driven (a stub that always returns undefined would fail here).
 const impossible = boot.evaluatePluginCompatibility(
