@@ -4,8 +4,17 @@
 
 ## 项目是什么
 
-DSH 双面插件（Host 工具 + Client 回执卡片）：从当前对话启动**真正独立的顶层会话**
+DSH 双面插件（Host 工具 + Client 卡片）：从当前对话启动**真正独立的顶层会话**
 并投递首条任务，在独立会话之间单向传消息。替代 `@laoyuehanni/dsh-session-tools`。
+
+Client 半有两个贡献：
+1. **会话内投递卡片**（`conversation.chat.user.before` chain 槽 + select 选择器）：
+   凡本插件投递的 user 消息（durable source.rpcId 前缀 session-launch:/session-message:），
+   渲染为整宽可折叠卡片而非普通右对齐气泡——折叠态显示「会话投递」徽标 +
+   发件人/「独立会话 · 首条任务」+ 首句预览，展开显示全文。原气泡由 CSS 接缝
+   （[data-slot] 包装 + [data-message-bubble] / [data-clock] 兄弟选择）隐藏。
+   **不需要任何 Host 标记/projection**：rpcId 本身就在会话日志里，选择器直接读。
+2. **回合回执卡片**（`conversation.chat.turnTail`）：点击打开目标会话。
 
 与用户其它插件（dsh-archive-manager / dsh-token-stats）不同：本插件**没有自己的
 Remote 服务**，Host 半是函数插件（`export function apply(ctx)` + `export const inject`），
@@ -56,6 +65,11 @@ Remote 服务**，Host 半是函数插件（`export function apply(ctx)` + `expo
 9. **title 回读**：launch 结果 title = 调用方给的 ?? 投影回读
    （`readProjectedTitle`，best-effort；自动标题随首轮生成，可能晚到）。
    message/launch 输出统一 `delivered`（不再用 accepted 字段名）。
+10. **投递卡片只认自己的 rpcId**：selectIncoming 只匹配
+   /^session-(?:launch|message):.+:[^:]+$/，普通用户消息/steering/旧插件的
+   session-send:/session-create: 前缀一律不接管。parseEnvelope 剥掉
+   [Reply path: …] 管道文本再显示；launch 首条无发件人头，卡片显示
+   「独立会话 · 首条任务」标签。不要给选择器加宽匹配。
 
 ## 坑位
 
@@ -76,11 +90,14 @@ Remote 服务**，Host 半是函数插件（`export function apply(ctx)` + `expo
 - **模型选择只写会话本地**：`agent.model.select()` 只追加该会话的
   model/selection 事件；**不要**调 `sessionController.selectModel`（它会
   顺带保存 Host 全局默认）。
-- **client 半的 style claim**：本插件只有一个 `<style>`（.dsl-receipt hover/focus），
-  创建时立即 `setAttribute('data-plugin', 'dsh-session-launcher')`（与
-  __ModuleLoader__.load 的 id 一致），其余全内联。卡片底色用
+- **client 半的 style claim**：本插件只有一个 `<style>`（回执 hover/focus +
+  投递卡片接缝规则），创建时立即 `setAttribute('data-plugin', 'dsh-session-launcher')`
+  （与 __ModuleLoader__.load 的 id 一致），其余全内联。卡片底色用
   `--dsw-alias-bg-layer-1` + 0.5px border-l1（card-fill 不在当前 token 表里，
   浅色下会退化成一行字）；hover 用 bg-layer-2，focus-visible 用 border-l2 描边。
+  投递卡片隐藏原气泡依赖宿主渲染接缝：[data-slot] 包装 + 兄弟
+  [data-message-bubble]/[data-clock]（dsh-client-ui-chat MessageItem/UserContent），
+  宿主改 DOM 结构时这里会失效，需重新核对。
 - **兼容门**：`engines.dsh` 存在时**单独决定**兼容性（peerDependencies 被忽略，
   见 dsh-app-boot/src/plugin-compatibility.ts）。改支持版本只改 engines.dsh
   与 @deepseek-ai/dsh peer 两处并保持同串；`npm run verify` 的 compat 脚本
@@ -95,11 +112,12 @@ Remote 服务**，Host 半是函数插件（`export function apply(ctx)` + `expo
 dsh-session-launcher/
 ├── package.json          # ESM 双面包：dsh.client {platform:"web", inject:[...]}；零运行时依赖
 ├── index.js              # Host 半：函数插件 apply(ctx)，六个 ctx.tools 注册
-├── client.js             # Client 半：__ModuleLoader__.load bundle，turnTail 回执卡片
+├── client.js             # Client 半：__ModuleLoader__.load bundle，投递卡片 + turnTail 回执卡片
 ├── cordis.patch.yml      # bundle patch（insert session-launcher 行）
 ├── icon.svg              # 36×36，气泡+发射箭头，#6B8AFD 单色
 ├── locale/{en,zh}.json   # meta.title/description（插件管理器展示）
 ├── scripts/verify-host.mjs    # 桩 ctx 驱动真实 index.js：注册/边界/断言/信封策略
+├── scripts/verify-client.mjs  # 桩浏览器环境驱动真实 client.js：选择器/信封/槽位/卡片
 ├── scripts/verify-compat.mjs  # 真实安装兼容门预检（DSH_INSTALL_DIR）
 ├── README.md / LICENSE / AGENTS.md
 ```
@@ -108,7 +126,7 @@ dsh-session-launcher/
 
 ```bash
 npm run check     # node --check index.js client.js
-npm run verify    # verify-host + verify-compat
+npm run verify    # verify-host + verify-client + verify-compat
 ```
 
 真实端到端（安装后）：

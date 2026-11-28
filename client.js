@@ -1,10 +1,19 @@
 /**
  * dsh-session-launcher — browser half.
  *
- * One contribution: a clickable receipt card under any turn that launched an
- * independent Session or delivered a Session message. Clicking it opens the
- * target Session through the workspace navigation service, so the user can
- * watch the new conversation (and answer its approvals) in one click.
+ * Two contributions:
+ *
+ * 1. Incoming handoff cards: a user message delivered by session_launch or
+ *    session_message (durable source rpcId carries the prefix) renders as a
+ *    full-width disclosure card instead of an ordinary right-aligned bubble,
+ *    so agent-delivered traffic is distinguishable at a glance in the
+ *    conversation. Collapsed shows sender + first-sentence preview; expanded
+ *    shows the full body. The original bubble is hidden by the same CSS seam
+ *    the shipped renderer exposes ([data-slot] wrapper + [data-message-bubble]).
+ *
+ * 2. Receipt cards under any turn that launched an independent Session or
+ *    delivered a Session message; clicking opens the target Session through
+ *    the workspace navigation service.
  *
  * Receipts read the tool's durable presentationMeta first (status-aware) and
  * fall back to parsing the JSON result content for older logs. Copy follows
@@ -32,6 +41,11 @@ window.__ModuleLoader__.load({
         'card.open': 'Open {name}',
         'card.accepted': 'accepted',
         'card.approvalHint': 'approvals need an answer there',
+        'incoming.launch': 'Independent session · first task',
+        'incoming.from': 'Message from {name}',
+        'incoming.unknownSender': 'another session',
+        'incoming.expand': 'Expand the delivered message',
+        'incoming.badge': 'session delivery',
       },
       zh: {
         'card.created': '已创建独立会话',
@@ -41,6 +55,11 @@ window.__ModuleLoader__.load({
         'card.open': '打开 {name}',
         'card.accepted': '已受理',
         'card.approvalHint': '审批需在该会话应答',
+        'incoming.launch': '独立会话 · 首条任务',
+        'incoming.from': '来自会话「{name}」',
+        'incoming.unknownSender': '其他会话',
+        'incoming.expand': '展开投递的消息',
+        'incoming.badge': '会话投递',
       },
     }
     const lang = (typeof navigator !== 'undefined' && navigator.language || '').toLowerCase()
@@ -53,10 +72,22 @@ window.__ModuleLoader__.load({
       return text
     }
 
-    /** Hover/focus state for the clickable card; tokens only. */
+    /** Hover/focus for receipts + incoming-card seam rules; tokens only. */
     const CARD_CSS = `
       .dsl-receipt:hover { background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, transparent)); }
       .dsl-receipt:focus-visible { outline: 2px solid var(--dsw-alias-border-l2, currentColor); outline-offset: 1px; }
+      [data-dsl-incoming] { width: 100%; min-width: 0; }
+      [data-dsl-incoming] > summary { list-style: none; }
+      [data-dsl-incoming] > summary::-webkit-details-marker { display: none; }
+      [data-dsl-incoming][open] [data-dsl-chevron] { transform: rotate(180deg); }
+      [data-slot]:has(> [data-dsl-incoming]:not([open])) ~ :has(> [data-message-bubble]),
+      [data-slot]:has(> [data-dsl-incoming]) ~ [data-clock] { display: none; }
+      [data-slot]:has(> [data-dsl-incoming][open]) ~ :has(> [data-message-bubble]) {
+        width: 100%; max-width: none; align-items: stretch;
+      }
+      [data-slot]:has(> [data-dsl-incoming]) ~ * > [data-message-bubble] {
+        background: transparent; border: 0; padding: 8px 16px;
+      }
     `
     function mountCardStyle() {
       const stylesheet = document.createElement('style')
@@ -116,6 +147,116 @@ window.__ModuleLoader__.load({
      */
     function isLauncherRequest(rpcId) {
       return typeof rpcId === 'string' && /^session-(?:launch|message):.+:[^:]+$/u.test(rpcId)
+    }
+
+    /**
+     * Selector for the user.before chain seat: elect the incoming card for a
+     * durable user message this plugin delivered. Steering/pending rows carry
+     * no durable source and never match.
+     * @param owner - row kind and durable message source.
+     * @returns the matched handoff identity, or null for ordinary rows.
+     */
+    function selectIncoming(owner) {
+      if (owner === null || typeof owner !== 'object' || owner.kind !== 'user') return null
+      const source = owner.source
+      if (source === null || typeof source !== 'object' || source.kind !== 'user') return null
+      if (!isLauncherRequest(source.rpcId)) return null
+      return { rpcId: source.rpcId, launch: source.rpcId.startsWith('session-launch:') }
+    }
+
+    /**
+     * Split a delivered body into sender (when the envelope carries one) and
+     * the displayable task text. The reply-path instruction is plumbing and
+     * is stripped from the card body.
+     * @param text - full delivered message text.
+     * @returns sender title (may be empty) and cleaned body.
+     */
+    function parseEnvelope(text) {
+      const head = /^\[Message from session "([^"\r\n]+)" \([^\r\n()]+\)\]\r?\n\r?\n/u.exec(text)
+      const sender = head?.[1]?.trim() ?? ''
+      let body = head === null ? text : text.slice(head[0].length)
+      body = body.replace(/\r?\n\r?\n\[Reply path:[\s\S]*\]\s*$/u, '')
+      return { sender, body: body.trim() }
+    }
+
+    /** First sentence of the body, bounded for the collapsed preview. */
+    function previewOf(body) {
+      const firstLine = body.split(/\r?\n/u, 1)[0]?.trim() ?? ''
+      let preview = firstLine
+      try {
+        const segments = new Intl.Segmenter(void 0, { granularity: 'sentence' })
+        preview = segments.segment(firstLine)[Symbol.iterator]().next().value?.segment.trim() ?? firstLine
+      } catch {
+        // Intl.Segmenter unavailable: the first line is the preview.
+      }
+      const characters = Array.from(preview)
+      return characters.length > 120 ? `${characters.slice(0, 119).join('')}…` : preview
+    }
+
+    /** Cache delivered texts per chat snapshot nodes iterator. */
+    const previewsByNodes = new WeakMap()
+    function messageFor(chat, rpcId) {
+      const nodes = chat.getSnapshot()?.nodes.values()
+      if (nodes === undefined) return ''
+      let messages = previewsByNodes.get(nodes)
+      if (messages === undefined) {
+        const collected = new Map()
+        for (const node of nodes) {
+          if (node.kind !== 'user') continue
+          const source = node.data.source
+          if (source === null || typeof source !== 'object' || !isLauncherRequest(source.rpcId)) continue
+          collected.set(source.rpcId, node.data.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n'))
+        }
+        messages = collected
+        previewsByNodes.set(nodes, messages)
+      }
+      return messages.get(rpcId) ?? ''
+    }
+
+    /**
+     * Incoming handoff card: a full-width disclosure replacing the ordinary
+     * user bubble for agent-delivered messages. Collapsed shows the delivery
+     * badge, sender (or the launch label), and a one-sentence preview;
+     * expanded shows the full body in the bubble seam below.
+     */
+    function IncomingCard({ matched, chat, t }) {
+      const translate = typeof t === 'function' ? t : fallbackT
+      const text = React.useSyncExternalStore(chat.subscribe, () => messageFor(chat, matched.rpcId))
+      const { sender, body } = parseEnvelope(text)
+      const lead = matched.launch
+        ? translate('incoming.launch')
+        : translate('incoming.from', { name: sender !== '' ? sender : translate('incoming.unknownSender') })
+      const preview = previewOf(body)
+      return h('details', { 'data-dsl-incoming': '' },
+        h('summary', {
+          style: { ...cardStyle, cursor: 'pointer' },
+          'aria-label': translate('incoming.expand'),
+        },
+          h('span', { style: { display: 'grid', gap: 2, minWidth: 0, flex: '1 1 auto' } },
+            h('span', { style: titleStyle },
+              h('span', {
+                style: {
+                  flex: 'none',
+                  fontSize: 11,
+                  fontWeight: 600,
+                  padding: '1px 6px',
+                  borderRadius: 6,
+                  color: 'var(--dsw-alias-label-secondary, inherit)',
+                  border: '1px solid var(--dsw-alias-border-l2, var(--dsw-alias-border-l1, currentColor))',
+                },
+              }, translate('incoming.badge')),
+              h('span', { style: singleLine }, lead)),
+            preview !== '' && h('span', {
+              style: { ...singleLine, fontSize: 12, color: 'var(--dsw-alias-label-secondary, inherit)' },
+            }, preview)),
+          h('span', { 'aria-hidden': 'true', style: cardActionStyle },
+            h('svg', {
+              'data-dsl-chevron': '',
+              width: 16, height: 16, viewBox: '0 0 16 16',
+              fill: 'none', stroke: 'currentColor', strokeWidth: 1.5,
+              strokeLinecap: 'round', strokeLinejoin: 'round',
+              style: { display: 'block', transition: 'transform 120ms ease' },
+            }, h('path', { d: 'm4 6 4 4 4-4' })))))
     }
 
     /**
@@ -238,9 +379,8 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Browser-half entry. The card contribution activates only where the
-     * conversation binding and workspace navigation services are composed;
-     * a missing service leaves the Host tools fully usable without UI.
+     * Browser-half entry. Contributions activate only where their services
+     * are composed; a missing service leaves the Host tools fully usable.
      * @param ctx - client root context.
      */
     function apply(ctx) {
@@ -256,6 +396,17 @@ window.__ModuleLoader__.load({
         } catch {
           // The fallback dictionary keeps the cards readable without it.
         }
+        // Incoming handoff cards in the conversation itself.
+        ctx.inject(['slots', 'uiConversation'], (scope) => {
+          scope.slots.inject('conversation.chat.user.before', () => scope.slots.register({
+            name: 'conversation.chat.user.before',
+            id: 'session-launcher-incoming',
+            locale: NS,
+            select: selectIncoming,
+            inject: (sessionId) => ({ chat: scope.uiConversation.binding(sessionId).target('chat') }),
+          }, IncomingCard))
+        })
+        // Receipt cards under the turn that handed work off.
         ctx.inject(['slots', 'uiConversation', 'uiWorkspace'], (scope) => {
           const navigation = scope.get('uiWorkspace')
           if (navigation === undefined || typeof navigation.openSession !== 'function') return
@@ -271,14 +422,17 @@ window.__ModuleLoader__.load({
         })
       } catch (error) {
         // A missing UI surface must never take the browser half down.
-        console.warn('dsh-session-launcher: receipt cards not registered:', error)
+        console.warn('dsh-session-launcher: cards not registered:', error)
       }
     }
 
     exports.apply = apply
     exports.inject = ['slots']
     // Exported for offline smoke tests; the loader ignores extra members.
-    exports.__test = { isLauncherRequest, receiptFromBlock, collectReceipts, receiptsForTurn, fallbackT }
+    exports.__test = {
+      isLauncherRequest, selectIncoming, parseEnvelope, previewOf,
+      receiptFromBlock, collectReceipts, receiptsForTurn, fallbackT,
+    }
     return module.exports
   },
 })

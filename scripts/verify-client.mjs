@@ -1,0 +1,141 @@
+/**
+ * Client-half smoke: load the REAL client.js bundle factory with stubbed
+ * browser globals and assert the incoming-card selector, envelope parsing,
+ * slot registrations, and receipt projection. No browser or DSH required.
+ */
+import { strict as assert } from 'node:assert'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const PKG = path.resolve(HERE, '..')
+
+let captured
+const styleTags = []
+globalThis.window = { __ModuleLoader__: { load: (descriptor) => { captured = descriptor } } }
+Object.defineProperty(globalThis, 'navigator', { value: { language: 'zh-CN' }, configurable: true })
+globalThis.document = {
+  createElement: () => {
+    const tag = { attrs: {}, textContent: '', setAttribute(k, v) { this.attrs[k] = v }, remove() {} }
+    styleTags.push(tag)
+    return tag
+  },
+  head: { append() {} },
+}
+
+const ReactStub = {
+  createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+  useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
+}
+vm.runInThisContext(readFileSync(path.join(PKG, 'client.js'), 'utf8'), { filename: 'client.js' })
+assert.ok(captured, 'bundle registered via __ModuleLoader__.load')
+assert.equal(captured.id, 'dsh-session-launcher')
+const bundle = captured.factory((name) => {
+  if (name === 'react') return ReactStub
+  throw new Error(`unexpected require ${name}`)
+})
+assert.equal(typeof bundle.apply, 'function')
+const T = bundle.__test
+
+let passed = 0
+function ok(label) { passed += 1; console.log(`  ok ${label}`) }
+
+// 1. Selector elects only this plugin's durable deliveries.
+{
+  const launch = T.selectIncoming({ kind: 'user', source: { kind: 'user', rpcId: 'session-launch:call_a:session-x' } })
+  assert.deepEqual(launch, { rpcId: 'session-launch:call_a:session-x', launch: true })
+  const message = T.selectIncoming({ kind: 'user', source: { kind: 'user', rpcId: 'session-message:call_a:session-x' } })
+  assert.equal(message.launch, false)
+  assert.equal(T.selectIncoming({ kind: 'user', source: { kind: 'user', rpcId: 'ordinary-rpc' } }), null)
+  assert.equal(T.selectIncoming({ kind: 'steering', source: { kind: 'user', rpcId: 'session-launch:c:s' } }), null)
+  assert.equal(T.selectIncoming({ kind: 'user', source: null }), null)
+  assert.equal(T.selectIncoming(null), null)
+  ok('selector elects launch/message deliveries only')
+}
+
+// 2. Envelope parsing: sender extraction, reply-path stripping, plain launch.
+{
+  const wrapped = '[Message from session "Alpha" (session-1)]\n\n做一件事。\n\n[Reply path: when done, send your result to session "Alpha" (session-1) with session_message, then stop. Do not wait or poll.]'
+  const parsed = T.parseEnvelope(wrapped)
+  assert.equal(parsed.sender, 'Alpha')
+  assert.equal(parsed.body, '做一件事。')
+  const plain = T.parseEnvelope('原样任务正文')
+  assert.equal(plain.sender, '')
+  assert.equal(plain.body, '原样任务正文')
+  ok('envelope parsing strips plumbing, keeps the task')
+}
+
+// 3. Preview bounds.
+{
+  const long = '一'.repeat(300)
+  const preview = T.previewOf(long)
+  assert.ok(Array.from(preview).length <= 121)
+  assert.ok(preview.endsWith('…'))
+  assert.equal(T.previewOf('短句子。第二句。'), '短句子。')
+  ok('preview is bounded to one sentence')
+}
+
+// 4. apply registers both seats; stylesheet carries data-plugin.
+{
+  const registrations = []
+  const fakeChat = { subscribe: () => () => {}, getSnapshot: () => ({ nodes: new Map() }) }
+  const scope = {
+    slots: {
+      inject: (_key, cb) => cb(),
+      register: (reg, component) => { registrations.push({ reg, component }); return () => {} },
+    },
+    get: (name) => (name === 'uiWorkspace' ? { openSession: () => {} } : undefined),
+    uiConversation: { binding: () => ({ target: () => fakeChat }) },
+  }
+  const ctx = {
+    effect: (fn) => fn(),
+    get: (name) => (name === 'locale' ? { register: () => () => {} } : undefined),
+    inject: (_deps, cb) => cb(scope),
+  }
+  bundle.apply(ctx)
+  const names = registrations.map(entry => entry.reg.name)
+  assert.ok(names.includes('conversation.chat.user.before'), 'incoming seat registered')
+  assert.ok(names.includes('conversation.chat.turnTail'), 'receipt seat registered')
+  const incoming = registrations.find(entry => entry.reg.name === 'conversation.chat.user.before')
+  assert.equal(typeof incoming.reg.select, 'function')
+  assert.equal(incoming.reg.locale, 'session-launcher')
+  assert.ok(styleTags.some(tag => tag.attrs['data-plugin'] === 'dsh-session-launcher'), 'style claim attribute')
+  ok('both seats registered with locale + selector; style claimed')
+
+  // 5. IncomingCard renders a details card from the durable delivery.
+  const rpcId = 'session-message:call_b:session-y'
+  const text = '[Message from session "Beta" (session-2)]\n\n请回复数字 7。'
+  const chat = {
+    subscribe: () => () => {},
+    getSnapshot: () => ({
+      nodes: new Map([['n1', { kind: 'user', data: { source: { kind: 'user', rpcId }, content: [{ type: 'text', text }] } }]]),
+    }),
+  }
+  const tree = incoming.component({ matched: { rpcId, launch: false }, chat, t: undefined })
+  assert.equal(tree.type, 'details')
+  assert.equal(tree.props['data-dsl-incoming'], '')
+  const summary = tree.children[0]
+  assert.equal(summary.type, 'summary')
+  ok('IncomingCard renders the disclosure card')
+}
+
+// 6. Receipt projection still reads presentationMeta first.
+{
+  const receipt = T.receiptFromBlock({
+    kind: 'tool-result', isError: false, name: 'session_launch', callId: 'c1', seq: 5,
+    meta: { status: 'accepted', sessionId: 'session-z', delivered: true, title: 'T', approvalPolicy: 'ask' },
+    content: [],
+  })
+  assert.equal(receipt.sessionId, 'session-z')
+  assert.equal(receipt.approvalHint, true)
+  assert.equal(T.receiptFromBlock({
+    kind: 'tool-result', isError: false, name: 'session_launch', callId: 'c2', seq: 6,
+    meta: { status: 'unknown', sessionId: 'session-z', delivered: false },
+    content: [],
+  }), null)
+  ok('receipts read meta and refuse non-accepted states')
+}
+
+console.log(`verify-client: ${passed} groups passed`)

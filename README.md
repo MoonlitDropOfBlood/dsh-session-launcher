@@ -38,10 +38,16 @@ fail closed，表现为「新会话里调用工具报错」。
 目录末级段、某个会话标题）。命中多个返回候选，一个不命中列出已知目录。
 模型/预设在创建任何东西之前对照实时名册校验，miss 零成本并附完整名册供重试。
 
-## 回执卡片（Client 半）
+## 卡片（Client 半）
 
-`session_launch` / `session_message` 被受理后，回答下方出现一张回执卡片，
-点击直接打开目标会话（`uiWorkspace.openSession`）。新会话若需要审批，
+**会话内投递卡片**：凡本插件投递的消息（`session_launch` 首条任务 /
+`session_message` 会话消息），在对话里渲染为整宽可折叠卡片，而不是普通用户气泡——
+折叠态显示「会话投递」徽标、发件人（或「独立会话 · 首条任务」）与首句预览，
+点击展开显示全文。agent 投递的流量一眼可辨。判定只认消息持久来源里的
+`session-launch:` / `session-message:` requestId 前缀，不接管普通消息。
+
+**回合回执卡片**：`session_launch` / `session_message` 被受理后，回答下方出现
+回执卡片，点击直接打开目标会话（`uiWorkspace.openSession`）。新会话若需要审批，
 用户一键就能过去应答。样式全部走 `--dsw-alias-*` 主题变量，明暗主题自适应。
 
 ## 安装
