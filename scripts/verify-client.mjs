@@ -154,28 +154,27 @@ function ok(label) { passed += 1; console.log(`  ok ${label}`) }
   assert.ok(!texts.has(T.normText('普通消息')))
   assert.equal(T.normText('  a\n\n b  '), 'a b')
 
-  // Stub a rendered steering bubble carrying the delivered text.
-  const deliveredBubble = {
-    textContent: '原样任务正文',
+  // Stub rendered bubbles: one launch-verbatim (learned text), one enveloped
+  // session_message (prefix match, no chat needed), one ordinary.
+  const mkBubble = (text) => ({
+    textContent: text,
     attrs: {},
     getAttribute(k) { return this.attrs[k] ?? null },
     setAttribute(k, v) { this.attrs[k] = v },
     removeAttribute(k) { delete this.attrs[k] },
-  }
-  const ordinaryBubble = {
-    textContent: '普通消息',
-    attrs: {},
-    getAttribute(k) { return this.attrs[k] ?? null },
-    setAttribute(k, v) { this.attrs[k] = v },
-    removeAttribute(k) { delete this.attrs[k] },
-  }
+  })
+  const launchBubble = mkBubble('原样任务正文')
+  const messageBubble = mkBubble('[Message from session "Alpha" (session-1)] 请回复数字 7。')
+  const ordinaryBubble = mkBubble('普通消息')
   globalThis.document.querySelectorAll = (sel) =>
-    sel === '[data-message-bubble]' ? [deliveredBubble, ordinaryBubble] : []
-  T.markDelivered(texts)
-  assert.equal(deliveredBubble.attrs['data-dsl-delivered'], '')
-  assert.ok(deliveredBubble.attrs['data-dsl-badge'])
-  assert.equal(ordinaryBubble.attrs['data-dsl-delivered'], undefined)
-  ok('delivered texts collected; steering bubble marked, ordinary untouched')
+    sel === T.BUBBLE_SELECTOR ? [launchBubble, messageBubble, ordinaryBubble] : []
+  for (const text of texts) T.knownDeliveredTexts.add(text)
+  T.markDelivered()
+  assert.equal(launchBubble.attrs['data-dsl-delivered'], '', 'launch-verbatim marked via learned text')
+  assert.equal(messageBubble.attrs['data-dsl-delivered'], '', 'enveloped message marked via prefix')
+  assert.ok(messageBubble.attrs['data-dsl-badge'])
+  assert.equal(ordinaryBubble.attrs['data-dsl-delivered'], undefined, 'ordinary untouched')
+  ok('global marking: launch-verbatim + enveloped message marked, ordinary untouched')
 }
 
 console.log(`verify-client: ${passed} groups passed`)

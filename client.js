@@ -89,19 +89,21 @@ window.__ModuleLoader__.load({
         background: transparent; border: 0; padding: 8px 16px;
       }
       /* Delivered-message rows (steering rows have no user.before seat, so a
-         session-scoped observer marks the rendered bubble directly). */
-      [data-message-bubble][data-dsl-delivered] {
+         global observer marks the rendered bubble directly). Styling keys off
+         the mark attribute alone, whichever durable seam matched. */
+      [data-dsl-delivered] {
         position: relative;
-        width: 100%;
-        max-width: none;
+        width: 100% !important;
+        max-width: none !important;
         box-sizing: border-box;
+        align-self: stretch;
         background: var(--dsw-alias-bg-layer-1, transparent);
         border: 0.5px solid var(--dsw-alias-border-l1, currentColor);
         border-inline-start: 3px solid #6B8AFD;
         border-radius: var(--dsw-radius-lg, 12px);
         padding: 10px 12px;
       }
-      [data-message-bubble][data-dsl-delivered]::before {
+      [data-dsl-delivered]::before {
         content: attr(data-dsl-badge);
         display: block;
         margin-bottom: 4px;
@@ -110,11 +112,10 @@ window.__ModuleLoader__.load({
         letter-spacing: 0.02em;
         color: var(--dsw-alias-label-secondary, inherit);
       }
-      div:has(> [data-message-bubble][data-dsl-delivered]) {
+      div:has(> [data-dsl-delivered]),
+      div:has(> div > [data-dsl-delivered]),
+      div:has(> div > div > [data-dsl-delivered]) {
         width: 100%; max-width: none; align-items: stretch;
-      }
-      div:has(> div > [data-message-bubble][data-dsl-delivered]) {
-        width: 100%; max-width: none; align-items: stretch; justify-content: stretch;
       }
     `
     function mountCardStyle() {
@@ -412,6 +413,13 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Delivered texts learned from chat snapshots (covers launch-verbatim
+     * messages that carry no envelope). Shared with the global observer so
+     * marking works even where no session-scoped component is mounted.
+     */
+    const knownDeliveredTexts = new Set()
+
+    /**
      * Collect the exact texts this plugin delivered into one Session, from the
      * chat snapshot's durable sources. Covers both launch (verbatim) and
      * message (enveloped) deliveries, regardless of the row kind the renderer
@@ -433,18 +441,22 @@ window.__ModuleLoader__.load({
       return texts
     }
 
+    /** The rendered user/steering bubble carries these durable seams. */
+    const BUBBLE_SELECTOR = '[data-message-bubble], [data-text-interaction-source]'
+
     /**
      * Mark rendered bubbles whose text this plugin delivered. Steering rows
      * own no message-source seat, so decoration happens on the rendered DOM
-     * (the same seam the archive-manager plugin uses for ghost rows).
-     * @param texts - normalized delivered texts for the visible Session.
+     * (the same seam the archive-manager plugin uses for ghost rows). Matches
+     * either a learned delivered text or the session_message envelope prefix,
+     * so it works without any chat binding for the common message case.
      */
-    function markDelivered(texts) {
+    function markDelivered() {
       if (typeof document === 'undefined') return
-      const bubbles = document.querySelectorAll('[data-message-bubble]')
+      const bubbles = document.querySelectorAll(BUBBLE_SELECTOR)
       for (const bubble of bubbles) {
         const text = normText(bubble.textContent)
-        const delivered = texts.has(text) || text.startsWith('[Message from session "')
+        const delivered = knownDeliveredTexts.has(text) || text.startsWith('[Message from session "')
         if (delivered) {
           if (bubble.getAttribute('data-dsl-delivered') === null) {
             bubble.setAttribute('data-dsl-delivered', '')
@@ -458,28 +470,42 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Session-scoped observer: keeps delivered-message marks in sync with the
-     * visible conversation. Renders nothing; anchored in the composer tool row
-     * so it activates for whichever Session is open and re-runs on switch.
+     * Global, slot-independent observer installed at module activation. Keeps
+     * delivered-message marks in sync with whatever conversation is rendered,
+     * without depending on any composer/session slot component mounting.
+     * @returns cleanup that disconnects the observer.
+     */
+    function startGlobalObserver() {
+      if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return () => {}
+      let frame = 0
+      const schedule = () => {
+        if (frame !== 0) return
+        frame = requestAnimationFrame(() => { frame = 0; markDelivered() })
+      }
+      const observer = new MutationObserver(schedule)
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+      schedule()
+      return () => {
+        observer.disconnect()
+        if (frame !== 0) cancelAnimationFrame(frame)
+      }
+    }
+
+    /**
+     * Session-scoped learner: feeds launch-verbatim delivered texts (which carry
+     * no envelope) into the shared set the global observer matches against.
+     * Renders nothing; the global observer does the actual marking.
      */
     function DeliveredMarker({ chat, sessionId }) {
       React.useEffect(() => {
-        if (chat === undefined || typeof document === 'undefined') return undefined
-        let texts = deliveredTexts(chat)
-        let frame = 0
-        const schedule = () => {
-          if (frame !== 0) return
-          frame = requestAnimationFrame(() => { frame = 0; markDelivered(texts) })
+        if (chat === undefined || typeof chat.subscribe !== 'function') return undefined
+        const refresh = () => {
+          for (const text of deliveredTexts(chat)) knownDeliveredTexts.add(text)
+          markDelivered()
         }
-        const unsubscribe = chat.subscribe(() => { texts = deliveredTexts(chat); schedule() })
-        const observer = new MutationObserver(schedule)
-        observer.observe(document.body, { childList: true, subtree: true, characterData: true })
-        schedule()
-        return () => {
-          unsubscribe?.()
-          observer.disconnect()
-          if (frame !== 0) cancelAnimationFrame(frame)
-        }
+        const unsubscribe = chat.subscribe(refresh)
+        refresh()
+        return () => { unsubscribe?.() }
       }, [chat, sessionId])
       return null
     }
@@ -492,6 +518,9 @@ window.__ModuleLoader__.load({
     function apply(ctx) {
       try {
         ctx.effect(() => mountCardStyle())
+        // Slot-independent marking: runs at activation for whichever
+        // conversation renders, no composer/session component required.
+        ctx.effect(() => startGlobalObserver())
         // Host locale first: the user's preference among all composed
         // languages, not the browser's navigator.language.
         try {
@@ -547,7 +576,8 @@ window.__ModuleLoader__.load({
     // Exported for offline smoke tests; the loader ignores extra members.
     exports.__test = {
       isLauncherRequest, selectIncoming, parseEnvelope, previewOf,
-      normText, deliveredTexts, markDelivered,
+      normText, deliveredTexts, markDelivered, startGlobalObserver,
+      knownDeliveredTexts, BUBBLE_SELECTOR,
       receiptFromBlock, collectReceipts, receiptsForTurn, fallbackT,
     }
     return module.exports
