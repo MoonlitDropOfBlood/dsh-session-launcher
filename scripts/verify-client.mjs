@@ -31,7 +31,7 @@ const ReactStub = {
 }
 vm.runInThisContext(readFileSync(path.join(PKG, 'client.js'), 'utf8'), { filename: 'client.js' })
 assert.ok(captured, 'bundle registered via __ModuleLoader__.load')
-assert.equal(captured.id, 'dsh-session-launcher')
+assert.equal(captured.id, '@duke-dsh-plugins/dsh-session-launcher', 'bundle id must be the exact package name')
 const bundle = captured.factory((name) => {
   if (name === 'react') return ReactStub
   throw new Error(`unexpected require ${name}`)
@@ -101,7 +101,7 @@ function ok(label) { passed += 1; console.log(`  ok ${label}`) }
   const incoming = registrations.find(entry => entry.reg.name === 'conversation.chat.user.before')
   assert.equal(typeof incoming.reg.select, 'function')
   assert.equal(incoming.reg.locale, 'session-launcher')
-  assert.ok(styleTags.some(tag => tag.attrs['data-plugin'] === 'dsh-session-launcher'), 'style claim attribute')
+  assert.ok(styleTags.some(tag => tag.attrs['data-plugin'] === '@duke-dsh-plugins/dsh-session-launcher'), 'style claim attribute')
   ok('both seats registered with locale + selector; style claimed')
 
   // 5. IncomingCard renders a details card from the durable delivery.
@@ -175,6 +175,17 @@ function ok(label) { passed += 1; console.log(`  ok ${label}`) }
   assert.ok(messageBubble.attrs['data-dsl-badge'])
   assert.equal(ordinaryBubble.attrs['data-dsl-delivered'], undefined, 'ordinary untouched')
   ok('global marking: launch-verbatim + enveloped message marked, ordinary untouched')
+
+  // A host translator that misses our namespace returns the raw key; that must
+  // never reach the UI (it would print "incoming.badge").
+  const safe = T.translateFor((key) => key)
+  const badgeText = safe('incoming.badge')
+  assert.notEqual(badgeText, 'incoming.badge', 'raw key must never reach the UI')
+  assert.ok(typeof badgeText === 'string' && badgeText.length > 0)
+  const resolving = T.translateFor((key) => (key === 'incoming.badge' ? '会话投递' : key))
+  assert.equal(resolving('incoming.badge'), '会话投递', 'a resolving translator wins')
+  assert.equal(T.translateFor(undefined)('incoming.badge'), badgeText, 'missing t uses the bundled dictionary')
+  ok('translateFor never leaks a raw locale key')
 }
 
 console.log(`verify-client: ${passed} groups passed`)

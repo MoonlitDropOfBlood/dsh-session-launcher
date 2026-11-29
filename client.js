@@ -21,7 +21,10 @@
  * fallback. The only stylesheet carries data-plugin for the 0.2.0 claim sweep.
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-session-launcher',
+  // MUST be the exact package name: the module system keys factories by the
+  // boot-graph row id (the package name). A short id registers nowhere, and the
+  // loader reports "already executed without registering" / duplicate factory.
+  id: '@duke-dsh-plugins/dsh-session-launcher',
   factory: (require) => {
     var module = { exports: {} }
     var exports = module.exports
@@ -29,7 +32,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     const NS = 'session-launcher'
-    const CLIENT_BUNDLE_ID = 'dsh-session-launcher'
+    const CLIENT_BUNDLE_ID = '@duke-dsh-plugins/dsh-session-launcher'
 
     /** UI copy for the host locale service and the offline fallback. */
     const STRINGS = {
@@ -64,6 +67,26 @@ window.__ModuleLoader__.load({
     }
     const lang = (typeof navigator !== 'undefined' && navigator.language || '').toLowerCase()
     const FALLBACK_DICT = lang.startsWith('zh') ? STRINGS.zh : STRINGS.en
+    /**
+     * Resolve a translate function for a seat's `t` prop. The host translator is
+     * used only while it actually resolves our namespace; a missing or
+     * unregistered dictionary returns the raw key, which would leak
+     * "incoming.badge" into the UI, so the bundled dictionary takes over then.
+     * @param t - translator injected by the slot renderer, when composed.
+     * @returns a translator that never returns a raw key.
+     */
+    function translateFor(t) {
+      if (typeof t !== 'function') return fallbackT
+      return (key, vars) => {
+        let text
+        try {
+          text = t(key, vars)
+        } catch {
+          return fallbackT(key, vars)
+        }
+        return typeof text === 'string' && text !== key && text !== '' ? text : fallbackT(key, vars)
+      }
+    }
     function fallbackT(key, vars) {
       let text = FALLBACK_DICT[key] ?? STRINGS.en[key] ?? key
       if (vars) {
@@ -249,7 +272,7 @@ window.__ModuleLoader__.load({
      * expanded shows the full body in the bubble seam below.
      */
     function IncomingCard({ matched, chat, t }) {
-      const translate = typeof t === 'function' ? t : fallbackT
+      const translate = translateFor(t)
       const text = React.useSyncExternalStore(chat.subscribe, () => messageFor(chat, matched.rpcId))
       const { sender, body } = parseEnvelope(text)
       const lead = matched.launch
@@ -379,7 +402,7 @@ window.__ModuleLoader__.load({
      * namespace is composed; the built-in dictionary answers otherwise.
      */
     function ReceiptCards({ turn, chat, openSession, t }) {
-      const translate = typeof t === 'function' ? t : fallbackT
+      const translate = translateFor(t)
       const snapshot = React.useSyncExternalStore(chat.subscribe, chat.getSnapshot)
       const receipts = receiptsForTurn(snapshot, turn.turn)
       if (receipts.length === 0) return null
@@ -480,14 +503,14 @@ window.__ModuleLoader__.load({
       let frame = 0
       const schedule = () => {
         if (frame !== 0) return
-        frame = requestAnimationFrame(() => { frame = 0; markDelivered() })
+        frame = setTimeout(() => { frame = 0; markDelivered() }, 0)
       }
       const observer = new MutationObserver(schedule)
       observer.observe(document.body, { childList: true, subtree: true, characterData: true })
       schedule()
       return () => {
         observer.disconnect()
-        if (frame !== 0) cancelAnimationFrame(frame)
+        if (frame !== 0) clearTimeout(frame)
       }
     }
 
@@ -576,7 +599,7 @@ window.__ModuleLoader__.load({
     // Exported for offline smoke tests; the loader ignores extra members.
     exports.__test = {
       isLauncherRequest, selectIncoming, parseEnvelope, previewOf,
-      normText, deliveredTexts, markDelivered, startGlobalObserver,
+      normText, deliveredTexts, markDelivered, startGlobalObserver, translateFor, translateFor,
       knownDeliveredTexts, BUBBLE_SELECTOR,
       receiptFromBlock, collectReceipts, receiptsForTurn, fallbackT,
     }

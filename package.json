@@ -1,6 +1,6 @@
 {
   "name": "@duke-dsh-plugins/dsh-session-launcher",
-  "version": "1.0.3",
+  "version": "1.0.6",
   "description": "Launch genuinely independent DSH sessions and pass messages between them: session_launch creates a peer top-level conversation (never a subagent) with its first task, session_message delivers one-way handoffs, plus directory/transcript/model/preset discovery tools and clickable receipt cards.",
   "repository": {
     "type": "git",
