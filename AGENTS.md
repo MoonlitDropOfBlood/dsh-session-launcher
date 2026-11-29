@@ -75,12 +75,15 @@ Remote 服务**，Host 半是函数插件（`export function apply(ctx)` + `expo
    （dsh-client-ui-chat conversation-nodes/message.ts：currentClaimed.has(id)），
    而 steering/pending 行的 renderSlotChain 硬编码 () => null
    （MessageItem.tsx NO_MESSAGE_SOURCE），**根本不渲染 user.before**。
-   所以单靠 user.before 选择器对已处理投递永远不生效。补救＝DOM 标记：
-   DeliveredMarker 挂在 conversation.input.right（session  scope、自带 sessionId、
-   每个打开的会话都渲染），用 MutationObserver 把「文本命中本插件投递」的
-   [data-message-bubble] 打上 data-dsl-delivered，CSS 渲染卡片样式+徽标。
-   投递文本取自 chat 快照里 rpcId 命中的节点（launch 原样/message 信封都覆盖），
-   另对 [Message from session " 前缀兜底。conversation.view 会变成视图 tab，不能挂。
+   补救＝DOM 标记，且必须是**模块激活期的全局观察器**（apply 里
+   ctx.effect(startGlobalObserver)），**不能**挂在 conversation.input.right 的
+   组件里——那种写法依赖 composer 槽位组件挂载，实测不可靠。全局观察器
+   MutationObserver(document.body) 扫 [data-message-bubble],[data-text-interaction-source]，
+   命中「knownDeliveredTexts（launch 原样，由 DeliveredMarker 组件从 chat 快照喂入）
+   或 [Message from session " 信封前缀（session_message，无需 chat）」就打
+   data-dsl-delivered + data-dsl-badge，CSS 渲染卡片。已核实宿主 shell 里
+   UserMessageBubble=({className,...t})=><div {...t}/> **透传 data-message-bubble**，
+   选择器可靠。conversation.view 会变成视图 tab，不能挂。
 
 ## 坑位
 
