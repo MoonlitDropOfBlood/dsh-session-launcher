@@ -150,7 +150,20 @@ function ok(label) { passed += 1; console.log(`  ok ${label}`) }
     assert.ok(definition.output?.schema, `${definition.name} output schema`)
     assert.equal(typeof definition.execute, 'function')
   }
-  ok('six tools registered with schemas')
+  // DSH rejects schema.type 'json' etc. — a single bad tool schema fails the
+  // WHOLE plugin activation. Guard every declared schema node's type.
+  const ALLOWED = new Set(['object', 'array', 'string', 'number', 'integer', 'boolean', 'null'])
+  const walk = (node, where) => {
+    if (node === null || typeof node !== 'object') return
+    if (typeof node.type === 'string') assert.ok(ALLOWED.has(node.type), `${where}: bad schema.type "${node.type}"`)
+    for (const child of Object.values(node.properties ?? {})) walk(child, where)
+    if (node.items) walk(node.items, where)
+  }
+  for (const definition of registered.values()) {
+    walk(definition.parameters, `${definition.name}.parameters`)
+    walk(definition.output.schema, `${definition.name}.output.schema`)
+  }
+  ok('six tools registered with valid schemas')
 }
 
 // 2. Launch: boundary, verbatim body, independence evidence, workspace attach.
