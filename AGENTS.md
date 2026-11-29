@@ -172,3 +172,39 @@ npm run publish:first -- --tag       # 发布成功后顺手建 v<version> 标�
   npm 自动装 root peer 反而可能 ERESOLVE）。verify-compat 需要真实 DSH 安装，仅本地跑。
 - GitHub Release 凭证优先 secret `GH_TOKEN`（contents:write），缺省回退内置 GITHUB_TOKEN。
 - 后续发版：改 package.json 版本号 → commit + push → `git tag v<ver> && git push origin v<ver>`。
+## 三个致命根因（2026-11-29 实测定位，勿回退）
+
+1. **`__ModuleLoader__.load` 的 id 必须是完整包名**（`@duke-dsh-plugins/dsh-session-launcher`），
+   不能是短名。写短名的后果不是「报个错」，而是模块注册被丢弃、`apply()` 根本
+   不执行，页面控制台出现
+   `duplicate factory registration for "<短名>"`
+   与 `could not load "<包名>": ... already executed without registering`。
+   表现是 Host 工具全在、Client 卡片全无——极易误判成渲染/槽位问题而白改一堆代码。
+   同理 `<style data-plugin>` 也用完整包名。
+2. **隐藏页面里 `requestAnimationFrame` 永不触发**。任何 rAF 节流的 DOM 标记在
+   标签页不可见（最小化/切走/无头）时不生效。改用 `setTimeout(fn, 0)` 调度。
+3. **不能信任宿主 locale 一定命中**：`locale.register(NS, {...})` 未生效时，
+   槽位注入的 `t(key)` 会**原样返回 key**，UI 直接显示 `incoming.badge`。
+   一律走 `translateFor(t)`：宿主翻不出来就用自己的内置字典兜底。
+
+## 如何真正验证（别再让用户当测试机）
+
+本机 Edge 可做端到端验证，脚本在 `%TEMP%\dsh-probe\`：
+
+```bash
+# 1. 起一个独立无头 Edge（独立 user-data-dir，不碰用户窗口）
+"/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" \
+  --headless=new --disable-gpu --window-size=1400,900 \
+  --remote-debugging-port=9444 --user-data-dir="C:/Users/<you>/AppData/Local/Temp/dsh-probe-browser" about:blank &
+
+# 2. token 从桌面日志里取
+grep -o "token=[A-Za-z0-9_-]*" "$APPDATA/DeepSeek Harness Desktop/dsh-desktop-main.log" | tail -1
+```
+
+用 CDP（Node 内置 WebSocket）导航到 `http://127.0.0.1:3080/?token=…`，然后：
+- `style[data-plugin="<包名>"]` 数量 = 插件是否 apply（**最便宜的存活探针**）；
+- 捕获 `Runtime.consoleAPICalled` / `exceptionThrown` 看模块加载错误；
+- 注入一个 `data-message-bubble` + 信封文本的节点，看是否被打上 `data-dsl-delivered`；
+- 侧栏展开/点会话用 `Input.dispatchMouseEvent`（先 `scrollIntoView`），
+  纯 `el.click()` 不一定触发 React；
+- `Page.captureScreenshot` 可直接看最终视觉效果。
