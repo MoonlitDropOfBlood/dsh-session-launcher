@@ -735,7 +735,7 @@ export function apply(ctx) {
     async execute() {
       let catalog
       try {
-        catalog = await ctx.sessionController.modelCatalog()
+        catalog = await readModelCatalog(ctx)
       } catch (error) {
         throw new Error(`session_model_catalog cannot read the model catalog: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -829,7 +829,9 @@ export function apply(ctx) {
 function readPermissionPreset(ctx, session) {
   try {
     const projections = ctx.get('sessionProjections')
-    const snapshot = projections?.snapshot(session, ['permissions'])
+    const snapshot = projections?.getProjections
+      ? projections.getProjections(session, ['permissions'])
+      : projections?.snapshot(session, ['permissions'])
     const value = snapshot?.values?.permissions?.currentValue
     return typeof value === 'string' && value !== '' ? value : undefined
   } catch {
@@ -862,7 +864,11 @@ function readApprovalPolicy(ctx, session) {
  */
 function readProjectedTitle(ctx, session) {
   try {
-    const title = ctx.get('sessionProjections')?.snapshot(session, ['title'])?.values?.title
+    const projections = ctx.get('sessionProjections')
+    const snapshot = projections?.getProjections
+      ? projections.getProjections(session, ['title'])
+      : projections?.snapshot(session, ['title'])
+    const title = snapshot?.values?.title
     return typeof title === 'string' && title !== '' ? title : undefined
   } catch {
     return undefined
@@ -1007,7 +1013,6 @@ function matchesQuery(row, query) {
  */
 function projectedTitles(ctx, records) {
   const projections = ctx.get('sessionProjections')
-  const cache = ctx.get('sessionProjectionCache')
   const attached = new Map(ctx.sessions.list().map(session => [session.id, session]))
   const keys = ['title', 'subagent']
   const labels = new Map()
@@ -1015,9 +1020,12 @@ function projectedTitles(ctx, records) {
     const session = attached.get(record.header.id)
     let snapshot
     try {
+      // DSH 0.3 removed the projection cache's `cachedSnapshot` facade; the
+      // registry exposes the replacement read face, which also accepts a
+      // record written under an older Session format version.
       snapshot = session !== undefined && projections !== undefined
-        ? projections.snapshot(session, keys)
-        : cache?.cachedSnapshot(record.header, keys)
+        ? projections.getProjections(session, keys)
+        : projections?.getProjectionsFromCache?.(record.header, keys, { acceptLowerFormatVersion: true })
     } catch {
       snapshot = undefined
     }
@@ -1148,6 +1156,28 @@ function requestedModelRoute(input) {
 }
 
 /**
+ * Read the live model catalog across DSH generations.
+ *
+ * DSH 0.3 moved the catalog from the Session controller to the dedicated
+ * `modelController` service (`ctx.remote.models.catalog()` on the client side,
+ * `modelController.catalog()` on the Host). Older builds only expose
+ * `sessionController.modelCatalog()`, kept here as a fallback so the same
+ * plugin still runs on 0.2.x.
+ * @param ctx - Host context.
+ * @returns the deployment model catalog.
+ */
+async function readModelCatalog(ctx) {
+  const controller = ctx.get('modelController')
+  if (controller !== undefined && typeof controller.catalog === 'function') {
+    return controller.catalog()
+  }
+  if (typeof ctx.sessionController?.modelCatalog === 'function') {
+    return ctx.sessionController.modelCatalog()
+  }
+  throw new Error('no model catalog service is composed (modelController.catalog is unavailable)')
+}
+
+/**
  * Validate a requested model route against the live model catalog, before the
  * Session exists, and complete an omitted reasoning effort from the user's
  * last manual selection for the same route, else the provider default.
@@ -1158,7 +1188,7 @@ function requestedModelRoute(input) {
 async function resolveModelRoute(ctx, route) {
   let catalog
   try {
-    catalog = await ctx.sessionController.modelCatalog()
+    catalog = await readModelCatalog(ctx)
   } catch (error) {
     throw new Error(`session_launch cannot read the model catalog: ${error instanceof Error ? error.message : String(error)}`)
   }
