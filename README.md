@@ -59,7 +59,7 @@ dsh plugin --profile <name> add /path/to/dsh-session-launcher
 ```
 
 包内声明 `dsh.bundle`，安装时自动加入 profile 的 bundle 栈。装完重启 profile
-（或经插件管理器热加载）。兼容门：`engines.dsh >=0.2.2-rc.5 <0.3.0-0 || ^0.3.0-rc.1`。
+（或经插件管理器热加载）。兼容门：`engines.dsh >=0.2.2-rc.5 <0.4`。
 
 ## 验证
 

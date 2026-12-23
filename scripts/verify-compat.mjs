@@ -41,22 +41,29 @@ const issue = boot.evaluatePluginCompatibility(manifest)
 assert.equal(issue, undefined, `manifest must be compatible: ${JSON.stringify(issue)}`)
 console.log(`  ok manifest passes the real gate (runtime ${boot.getDshRuntimeVersion()})`)
 
+// 1b. Manifest shape: one range carrying an upper bound, identical in both
+//     places. Multi-segment "||" ranges are not used for DSH plugins.
+assert.ok(!manifest.engines.dsh.includes('||'), 'engines.dsh must be a single range')
+assert.ok(/<[^\s]+$/.test(manifest.engines.dsh.trim()), 'engines.dsh must carry an upper bound')
+assert.equal(manifest.peerDependencies['@deepseek-ai/dsh'], manifest.engines.dsh, 'peer range must equal engines.dsh')
+console.log(`  ok single range with upper bound: ${manifest.engines.dsh}`)
+
 // 2. Explicit runtime spellings this plugin claims to support.
-//    0.3.0-rc.1 and 0.3.0 are the DSH 0.3 line this fork was adapted for
+//    0.3.0-rc.1 and 0.3.0 are the DSH 0.3 line this plugin was adapted for
 //    (models Remote catalog, projections read face, subagent startActivation).
 for (const runtime of ['0.2.2-rc.5', '0.2.2', '0.2.3', '0.3.0-rc.1', '0.3.0']) {
   assert.equal(boot.evaluatePluginCompatibility(manifest, {}, runtime), undefined, `runtime ${runtime}`)
 }
 console.log('  ok claimed runtimes 0.2.2-rc.5 / 0.2.2 / 0.2.3 / 0.3.0-rc.1 / 0.3.0 satisfy engines.dsh')
 
-// 2b. Boundaries: the 0.2 floor is exactly 0.2.2-rc.5 (one rc below rejects),
-//     the 0.2 line excludes 0.3.0 prereleases (<0.3.0-0, not <0.3.0 — with
-//     includePrerelease, 0.3.0-rc.1 sorts below 0.3.0), and the 0.3 range
-//     stops before 0.4.
-for (const runtime of ['0.2.2-rc.4', '0.2.1', '0.3.0-alpha.1', '0.4.0']) {
+// 2b. Boundaries: the floor is exactly 0.2.2-rc.5 (one rc below rejects), and
+//     the single range stops before the whole 0.4 line — <0.4 rejects
+//     0.4.0-alpha / 0.4.0-rc / 0.4.0 alike (includePrerelease is on and
+//     prereleases sort below their release).
+for (const runtime of ['0.2.2-rc.4', '0.2.1', '0.4.0-alpha.1', '0.4.0-rc.1', '0.4.0']) {
   assert.ok(boot.evaluatePluginCompatibility(manifest, {}, runtime), `runtime ${runtime} must reject`)
 }
-console.log('  ok boundaries: 0.2.2-rc.4 / 0.2.1 / 0.3.0-alpha.1 / 0.4.0 rejected')
+console.log('  ok boundaries: 0.2.2-rc.4 / 0.2.1 / 0.4.0-alpha.1 / 0.4.0-rc.1 / 0.4.0 rejected')
 
 // 3. Negative control: an impossible range must be reported, proving the gate
 //    is actually driven (a stub that always returns undefined would fail here).

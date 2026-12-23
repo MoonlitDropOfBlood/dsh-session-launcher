@@ -103,12 +103,16 @@ window.__ModuleLoader__.load({
       [data-dsl-incoming] > summary { list-style: none; }
       [data-dsl-incoming] > summary::-webkit-details-marker { display: none; }
       [data-dsl-incoming][open] [data-dsl-chevron] { transform: rotate(180deg); }
-      [data-slot]:has(> [data-dsl-incoming]:not([open])) ~ :has(> [data-message-bubble]),
+      /* DSH 0.3 wraps the factory outlet in a display:contents anchor, so the
+         bubble sits one level deeper (anchor > userStack > bubble): match by
+         descendant, and override the anchor's inline display when collapsed. */
+      [data-slot]:has(> [data-dsl-incoming]:not([open])) ~ :has([data-message-bubble]) { display: none !important; }
       [data-slot]:has(> [data-dsl-incoming]) ~ [data-clock] { display: none; }
-      [data-slot]:has(> [data-dsl-incoming][open]) ~ :has(> [data-message-bubble]) {
+      [data-slot]:has(> [data-dsl-incoming][open]) ~ :has(> [data-message-bubble]),
+      [data-slot]:has(> [data-dsl-incoming][open]) ~ * [data-message-bubble] {
         width: 100%; max-width: none; align-items: stretch;
       }
-      [data-slot]:has(> [data-dsl-incoming]) ~ * > [data-message-bubble] {
+      [data-slot]:has(> [data-dsl-incoming]) ~ * [data-message-bubble] {
         background: transparent; border: 0; padding: 8px 16px;
       }
       /* Delivered-message rows (steering rows have no user.before seat, so a

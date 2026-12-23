@@ -112,10 +112,21 @@ Remote 服务**，Host 半是函数插件（`export function apply(ctx)` + `expo
   投递卡片隐藏原气泡依赖宿主渲染接缝：[data-slot] 包装 + 兄弟
   [data-message-bubble]/[data-clock]（dsh-client-ui-chat MessageItem/UserContent），
   宿主改 DOM 结构时这里会失效，需重新核对。
+
+  **2026-12-23 实测（DSH 0.3.0-rc.4）**：slot renderer 给 factory 出口加了
+  `<div data-slot-factory="conversation.chat.user.content" style="display:contents">`，
+  气泡从「锚点兄弟的子元素」变成 `锚点 > div.userStack > 气泡`，旧的直接子选择器
+  （`~ :has(> [data-message-bubble])` / `~ * > [data-message-bubble]`）全部失配，
+  折叠态不再隐藏原气泡 → 表现为「展开/收起失效」。现已改用后代选择器
+  （`~ :has([data-message-bubble])`，折叠隐藏带 `!important` 压过锚点内联
+  `display: contents`）并补 `~ * [data-message-bubble]`；对照 0.2.2-rc.5 源码同样命中。
+  steering 行仍无 user.before 槽位（宿主硬编码 `renderSlotChain: () => null`）。
 - **兼容门**：`engines.dsh` 存在时**单独决定**兼容性（peerDependencies 被忽略，
   见 dsh-app-boot/src/plugin-compatibility.ts）。改支持版本只改 engines.dsh
   与 @deepseek-ai/dsh peer 两处并保持同串；`npm run verify` 的 compat 脚本
   用真实安装的 evaluatePluginCompatibility 预检。
+  版本范围用**单一区间** `>=0.2.2-rc.5 <0.4`（不要多段 `||`，也必须设上限；
+  `<0.4` 实测连 0.4.0-alpha/rc 一起拒；verify-compat 有形状断言）。
 - **生命周期**：create 出的活 Agent 挂在插件 fiber（ownerCtx = 访问方 ctx，
   与官方 schedule 相同）。插件重载会释放活 Agent；日志已持久化，侧栏冷恢复。
   不要试图把 Agent 挂到发起方 agent.ctx——那才是真的子代理化。
