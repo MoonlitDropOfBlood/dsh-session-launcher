@@ -50,20 +50,22 @@ console.log(`  ok single range with upper bound: ${manifest.engines.dsh}`)
 
 // 2. Explicit runtime spellings this plugin claims to support.
 //    0.3.0-rc.1 and 0.3.0 are the DSH 0.3 line this plugin was adapted for
-//    (models Remote catalog, projections read face, subagent startActivation).
-for (const runtime of ['0.2.2-rc.5', '0.2.2', '0.2.3', '0.3.0-rc.1', '0.3.0']) {
+//    (models Remote catalog, projections read face, subagent startActivation);
+//    the DSH 0.4 line (colon service keys, Workspace environments instead of
+//    `Workspace.path`) is covered by the same single range.
+for (const runtime of ['0.2.2-rc.5', '0.2.2', '0.2.3', '0.3.0-rc.1', '0.3.0', '0.4.0-alpha.1', '0.4.0-rc.1', '0.4.0', '0.4.9']) {
   assert.equal(boot.evaluatePluginCompatibility(manifest, {}, runtime), undefined, `runtime ${runtime}`)
 }
-console.log('  ok claimed runtimes 0.2.2-rc.5 / 0.2.2 / 0.2.3 / 0.3.0-rc.1 / 0.3.0 satisfy engines.dsh')
+console.log('  ok claimed runtimes 0.2.2-rc.5 … 0.3.0 and 0.4.0-alpha.1 / 0.4.0-rc.1 / 0.4.0 / 0.4.9 satisfy engines.dsh')
 
 // 2b. Boundaries: the floor is exactly 0.2.2-rc.5 (one rc below rejects), and
-//     the single range stops before the whole 0.4 line — <0.4 rejects
-//     0.4.0-alpha / 0.4.0-rc / 0.4.0 alike (includePrerelease is on and
+//     the single range stops before the 0.5 line — <0.5 rejects
+//     0.5.0-alpha.1 / 0.5.0 alike (includePrerelease is on and
 //     prereleases sort below their release).
-for (const runtime of ['0.2.2-rc.4', '0.2.1', '0.4.0-alpha.1', '0.4.0-rc.1', '0.4.0']) {
+for (const runtime of ['0.2.2-rc.4', '0.2.1', '0.5.0-alpha.1', '0.5.0']) {
   assert.ok(boot.evaluatePluginCompatibility(manifest, {}, runtime), `runtime ${runtime} must reject`)
 }
-console.log('  ok boundaries: 0.2.2-rc.4 / 0.2.1 / 0.4.0-alpha.1 / 0.4.0-rc.1 / 0.4.0 rejected')
+console.log('  ok boundaries: 0.2.2-rc.4 / 0.2.1 / 0.5.0-alpha.1 / 0.5.0 rejected')
 
 // 3. Negative control: an impossible range must be reported, proving the gate
 //    is actually driven (a stub that always returns undefined would fail here).

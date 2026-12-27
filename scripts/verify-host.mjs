@@ -99,8 +99,16 @@ function makeCtx(options = {}) {
       if (name === 'workspaceRegistry') {
         return {
           create: async (p) => { calls.workspaceCreate.push(p); return { id: 'ws-test' } },
-          list: () => [{ path: PKG, title: 'launcher' }],
+          list: () => options.workspaces ?? [{ path: PKG, title: 'launcher' }],
           archivedSessionIds: options.archived ?? [],
+          // DSH 0.4 shape: a Workspace carries no `path`; its main directory
+          // comes from the environment registry, which throws for an unknown id.
+          environments: {
+            mainDirectory: (environmentId) => {
+              if (environmentId !== 'env-main') throw new Error('EnvironmentUnknownError')
+              return PKG
+            },
+          },
         }
       }
       if (name === 'sessionTitle') return { rename: (session, title) => { calls.rename.push(title); return { title } } }
@@ -340,6 +348,34 @@ function ok(label) { passed += 1; console.log(`  ok ${label}`) }
   })
   assert.ok(/unconfirmed/iu.test(msgUnknown.title))
   ok('presentationMeta projects status; result cards branch on it')
+}
+
+// 12. DSH 0.4 Workspace shape: no `path`, the directory comes from the
+//     environment registry — a spoken Workspace title still resolves.
+{
+  const { ctx, calls, registered } = makeCtx({
+    workspaces: [{ defaultEnvironmentId: 'env-main', title: 'launcher' }],
+  })
+  plugin.apply(ctx)
+  const result = await registered.get('session_launch').execute({ message: 'x', cwd: 'launcher' }, makeExec())
+  assert.deepEqual(calls.workspaceCreate, [PKG], 'the environment main directory is registered')
+  assert.equal(calls.create[0].workspaceId, 'ws-test')
+  assert.equal(result.status, 'accepted')
+  ok('DSH 0.4 workspace resolves through environments.mainDirectory')
+}
+
+// 13. An unknown environment id is skipped, never thrown: the miss names the
+//     remaining known directories instead of crashing the tool.
+{
+  const { ctx, registered } = makeCtx({
+    workspaces: [{ defaultEnvironmentId: 'env-gone', title: 'ghost' }],
+  })
+  plugin.apply(ctx)
+  await assert.rejects(
+    registered.get('session_launch').execute({ message: 'x', cwd: 'ghost' }, makeExec()),
+    /neither an existing directory/u,
+  )
+  ok('a workspace with an unknown environment is skipped, not thrown')
 }
 
 console.log(`verify-host: ${passed} groups passed`)

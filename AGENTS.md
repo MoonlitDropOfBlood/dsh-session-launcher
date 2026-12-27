@@ -125,8 +125,14 @@ Remote 服务**，Host 半是函数插件（`export function apply(ctx)` + `expo
   见 dsh-app-boot/src/plugin-compatibility.ts）。改支持版本只改 engines.dsh
   与 @deepseek-ai/dsh peer 两处并保持同串；`npm run verify` 的 compat 脚本
   用真实安装的 evaluatePluginCompatibility 预检。
-  版本范围用**单一区间** `>=0.2.2-rc.5 <0.4`（不要多段 `||`，也必须设上限；
-  `<0.4` 实测连 0.4.0-alpha/rc 一起拒；verify-compat 有形状断言）。
+  版本范围用**单一区间** `>=0.2.2-rc.5 <0.5`（不要多段 `||`，也必须设上限；
+  `<0.4` 实测连 0.4.0-alpha/rc 一起拒，所以上限放到 `<0.5`＝`<0.5.0-0`：
+  放行 0.4.0-alpha/rc/0.4.0/0.4.9，拒 0.5.0-alpha.1/0.5.0；verify-compat 有形状与边界断言）。
+- **DSH 0.4 适配（v1.0.9）**：`Workspace.path` 在 0.4 已删除，
+  `knownDirectories()` 改用模块级 `workspaceDirectory(registry, workspace)`——
+  `path` 是字符串就用（0.3），否则 `registry.environments.mainDirectory(workspace.defaultEnvironmentId)`，
+  未知环境 id 抛错时跳过该工作区（绝不把异常抛给工具）。否则 `session_launch(cwd:"<工作区名>")`
+  对尚无会话的工作区会解析失败。verify-host 有 0.4 形态与未知环境两组用例。
 - **生命周期**：create 出的活 Agent 挂在插件 fiber（ownerCtx = 访问方 ctx，
   与官方 schedule 相同）。插件重载会释放活 Agent；日志已持久化，侧栏冷恢复。
   不要试图把 Agent 挂到发起方 agent.ctx——那才是真的子代理化。

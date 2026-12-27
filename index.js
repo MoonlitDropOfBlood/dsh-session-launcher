@@ -1397,6 +1397,31 @@ async function directoryExists(path) {
 }
 
 /**
+ * The main directory of one registered Workspace.
+ *
+ * DSH 0.3 exposes it as the `path` getter. DSH 0.4 removed `path` and resolves
+ * it through the environment registry
+ * (`registry.environments.mainDirectory(workspace.defaultEnvironmentId)`),
+ * which throws for an unknown environment id. A workspace whose directory
+ * cannot be resolved yields null and the caller skips it.
+ * @param registry - the workspaceRegistry service.
+ * @param workspace - one entry of `registry.list()`.
+ * @returns the main directory, or null.
+ */
+function workspaceDirectory(registry, workspace) {
+  if (workspace === null || typeof workspace !== 'object') return null
+  if (typeof workspace.path === 'string' && workspace.path !== '') return workspace.path
+  const environments = registry?.environments
+  if (typeof environments?.mainDirectory !== 'function') return null
+  try {
+    const directory = environments.mainDirectory(workspace.defaultEnvironmentId)
+    return typeof directory === 'string' && directory !== '' ? directory : null
+  } catch {
+    return null
+  }
+}
+
+/**
  * The directories this Host can name: registered Workspaces, then the working
  * directory of every listed Session.
  * @param ctx - Host context.
@@ -1409,9 +1434,10 @@ async function knownDirectories(ctx, exec) {
   if (typeof registry?.list === 'function') {
     try {
       for (const workspace of registry.list()) {
-        if (typeof workspace?.path !== 'string' || workspace.path === '') continue
+        const directory = workspaceDirectory(registry, workspace)
+        if (directory === null) continue
         known.push({
-          path: workspace.path,
+          path: directory,
           ...(typeof workspace.title === 'string' && workspace.title !== '' ? { title: workspace.title } : {}),
         })
       }
